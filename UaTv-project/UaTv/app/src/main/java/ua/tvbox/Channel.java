@@ -7,6 +7,7 @@ final class Channel {
     final String group;
     final String userAgent;
     final String referrer;
+    final String category;
 
     Channel(String name, String url, String group, String userAgent, String referrer) {
         this.name = name;
@@ -14,5 +15,6 @@ final class Channel {
         this.group = group;
         this.userAgent = userAgent;
         this.referrer = referrer;
+        this.category = Categorizer.classify(name, group);
     }
 }
