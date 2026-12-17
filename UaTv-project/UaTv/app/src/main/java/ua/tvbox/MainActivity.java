@@ -136,7 +136,13 @@ public class MainActivity extends Activity {
         listView = findViewById(R.id.channel_list);
         listTitle = findViewById(R.id.list_title);
         infoView = findViewById(R.id.info);
+android.widget.Button btnPrev = findViewById(R.id.btn_prev);
+android.widget.Button btnList = findViewById(R.id.btn_list);
+android.widget.Button btnNext = findViewById(R.id.btn_next);
 
+btnPrev.setOnClickListener(v -> stepChannel(-1));
+btnList.setOnClickListener(v -> togglePanel());
+btnNext.setOnClickListener(v -> stepChannel(1));
         adapter = new ArrayAdapter<>(this, R.layout.item_channel, new ArrayList<String>());
         adapter.setNotifyOnChange(false);
         listView.setAdapter(adapter);
