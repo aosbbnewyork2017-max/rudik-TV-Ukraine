@@ -29,7 +29,14 @@
         android:textColor="#FFFFFF"
         android:textSize="28sp"
         android:visibility="gone" />
+<LinearLayout android:background="#80000000" android:id="@+id/touch_controls" android:layout_gravity="bottom|center_horizontal" android:layout_height="wrap_content" android:layout_marginBottom="24dp" android:layout_width="wrap_content" android:orientation="horizontal" android:padding="6dp">
 
+    <Button android:focusable="false" android:id="@+id/btn_prev" android:layout_height="wrap_content" android:layout_width="wrap_content" android:text="◄" android:textColor="#FFFFFF"/>
+
+    <Button android:focusable="false" android:id="@+id/btn_list" android:layout_height="wrap_content" android:layout_marginEnd="8dp" android:layout_marginStart="8dp" android:layout_width="wrap_content" android:text="Список" android:textColor="#FFFFFF"/>
+
+    <Button android:focusable="false" android:id="@+id/btn_next" android:layout_height="wrap_content" android:layout_width="wrap_content" android:text="►" android:textColor="#FFFFFF"/>
+</LinearLayout>
     <LinearLayout
         android:id="@+id/panel"
         android:layout_width="480dp"
