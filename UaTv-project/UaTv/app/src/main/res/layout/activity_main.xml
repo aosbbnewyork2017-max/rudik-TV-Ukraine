@@ -30,13 +30,34 @@
         android:textSize="28sp"
         android:visibility="gone" />
 
-    <ListView
-        android:id="@+id/channel_list"
-        android:layout_width="460dp"
+    <LinearLayout
+        android:id="@+id/panel"
+        android:layout_width="480dp"
         android:layout_height="match_parent"
         android:background="#E6101820"
-        android:divider="@null"
-        android:dividerHeight="0dp"
-        android:listSelector="#664FC3F7"
-        android:visibility="gone" />
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/list_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="24dp"
+            android:paddingTop="16dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="12dp"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:textColor="#4FC3F7"
+            android:textSize="20sp" />
+
+        <ListView
+            android:id="@+id/channel_list"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:divider="@null"
+            android:dividerHeight="0dp"
+            android:listSelector="#664FC3F7" />
+    </LinearLayout>
 </FrameLayout>
