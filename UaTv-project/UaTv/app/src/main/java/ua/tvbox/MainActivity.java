@@ -41,6 +41,8 @@ public class MainActivity extends Activity {
     private static final String PREFS = "uatv";
     private static final String KEY_LAST_URL = "last_url";
     private static final String KEY_PLAYLIST = "playlist_url";
+    private static final String KEY_CATEGORY = "category";
+    private static final String KEY_LAST_REFRESH = "last_refresh";
     private static final String DEFAULT_PLAYLIST = "https://iptv-org.github.io/iptv/countries/ua.m3u";
     private static final String FALLBACK_PLAYLIST =
             "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/ua.m3u";
@@ -49,17 +51,35 @@ public class MainActivity extends Activity {
             "Mozilla/5.0 (Linux; Android 9; X96 Max+) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
     private static final int MAX_RETRIES = 2;
 
+    /** Як часто оновлювати список, поки застосунок відкритий. */
+    private static final long REFRESH_INTERVAL_MS = 6L * 60 * 60 * 1000;
+    /** Якщо список старший за цей час — оновити при поверненні в застосунок. */
+    private static final long STALE_AFTER_MS = 3L * 60 * 60 * 1000;
+
+    private static final String ROW_ALL = "#ALL";
+    private static final String ROW_REFRESH = "#REFRESH";
+    private static final String ROW_CUSTOM = "#CUSTOM";
+
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final List<Channel> channels = new ArrayList<>();
+    /** Усі канали з плейлиста. */
+    private final List<Channel> allChannels = new ArrayList<>();
+    /** Канали вибраної категорії (по ним працюють ▲▼, цифри та список). */
+    private final List<Channel> visible = new ArrayList<>();
+    /** Ключі рядків у режимі «Категорії». */
+    private final List<String> categoryRows = new ArrayList<>();
 
     private SharedPreferences prefs;
     private PlayerView playerView;
+    private View panel;
     private ListView listView;
+    private TextView listTitle;
     private TextView infoView;
     private ArrayAdapter<String> adapter;
     private ExoPlayer player;
 
-    private int current = -1;
+    private String activeCategory = null; // null = усі канали
+    private boolean categoriesMode = false;
+    private int current = -1; // індекс у visible
     private int retries = 0;
     private String numberBuffer = "";
 
@@ -73,8 +93,8 @@ public class MainActivity extends Activity {
     private final Runnable retryPlayback = new Runnable() {
         @Override
         public void run() {
-            if (current >= 0 && current < channels.size()) {
-                startPlayback(channels.get(current));
+            if (current >= 0 && current < visible.size()) {
+                startPlayback(visible.get(current));
             }
         }
     };
@@ -88,11 +108,19 @@ public class MainActivity extends Activity {
             } catch (NumberFormatException ignored) {
             }
             numberBuffer = "";
-            if (n >= 1 && n <= channels.size()) {
+            if (n >= 1 && n <= visible.size()) {
                 play(n - 1);
             } else {
                 showInfo("Немає каналу з таким номером", 2000);
             }
+        }
+    };
+
+    private final Runnable periodicRefresh = new Runnable() {
+        @Override
+        public void run() {
+            refreshPlaylist(false);
+            handler.postDelayed(this, REFRESH_INTERVAL_MS);
         }
     };
 
@@ -104,13 +132,17 @@ public class MainActivity extends Activity {
 
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         playerView = findViewById(R.id.player_view);
+        panel = findViewById(R.id.panel);
         listView = findViewById(R.id.channel_list);
+        listTitle = findViewById(R.id.list_title);
         infoView = findViewById(R.id.info);
 
         adapter = new ArrayAdapter<>(this, R.layout.item_channel, new ArrayList<String>());
+        adapter.setNotifyOnChange(false);
         listView.setAdapter(adapter);
         listView.setOnItemClickListener((parent, view, position, id) -> onRowClicked(position));
 
+        activeCategory = prefs.getString(KEY_CATEGORY, null);
         loadInitialPlaylist();
         refreshPlaylist(false);
     }
@@ -119,10 +151,16 @@ public class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         createPlayer();
-        if (current >= 0 && current < channels.size()) {
-            startPlayback(channels.get(current));
+        if (current >= 0 && current < visible.size()) {
+            startPlayback(visible.get(current));
         } else {
             playLastOrFirst();
+        }
+        handler.removeCallbacks(periodicRefresh);
+        handler.postDelayed(periodicRefresh, REFRESH_INTERVAL_MS);
+        long age = System.currentTimeMillis() - prefs.getLong(KEY_LAST_REFRESH, 0);
+        if (age > STALE_AFTER_MS) {
+            refreshPlaylist(false);
         }
     }
 
@@ -130,6 +168,7 @@ public class MainActivity extends Activity {
     protected void onStop() {
         super.onStop();
         handler.removeCallbacks(retryPlayback);
+        handler.removeCallbacks(periodicRefresh);
         releasePlayer();
     }
 
@@ -151,8 +190,8 @@ public class MainActivity extends Activity {
                 if (state == Player.STATE_READY) {
                     retries = 0;
                     handler.removeCallbacks(retryPlayback);
-                    if (current >= 0 && current < channels.size()) {
-                        showInfo((current + 1) + "  " + channels.get(current).name, 3000);
+                    if (current >= 0 && current < visible.size()) {
+                        showInfo((current + 1) + "  " + visible.get(current).name, 3000);
                     }
                 }
             }
@@ -189,23 +228,23 @@ public class MainActivity extends Activity {
     }
 
     private void play(int index) {
-        if (channels.isEmpty()) {
+        if (visible.isEmpty()) {
             return;
         }
-        int size = channels.size();
+        int size = visible.size();
         index = ((index % size) + size) % size;
         current = index;
         retries = 0;
         handler.removeCallbacks(retryPlayback);
-        Channel ch = channels.get(index);
+        Channel ch = visible.get(index);
         prefs.edit().putString(KEY_LAST_URL, ch.url).apply();
         showInfo((index + 1) + "  " + ch.name, 4000);
         startPlayback(ch);
     }
 
     private void playLastOrFirst() {
-        if (channels.isEmpty()) {
-            showInfo("Список каналів порожній. Відкрийте список (OK) і оновіть його.", 0);
+        if (visible.isEmpty()) {
+            showInfo("Список каналів порожній. Відкрийте меню (OK) і оновіть список.", 0);
             return;
         }
         int index = indexOfUrl(prefs.getString(KEY_LAST_URL, null));
@@ -213,7 +252,7 @@ public class MainActivity extends Activity {
     }
 
     private void handlePlayerError() {
-        if (current < 0 || current >= channels.size()) {
+        if (current < 0 || current >= visible.size()) {
             return;
         }
         if (retries < MAX_RETRIES) {
@@ -222,7 +261,7 @@ public class MainActivity extends Activity {
             handler.removeCallbacks(retryPlayback);
             handler.postDelayed(retryPlayback, 2000);
         } else {
-            showInfo("Канал недоступний: " + channels.get(current).name
+            showInfo("Канал недоступний: " + visible.get(current).name
                     + "\nОберіть інший (▲/▼ або OK)", 0);
         }
     }
@@ -277,6 +316,7 @@ public class MainActivity extends Activity {
                         out.write(okData);
                     } catch (Exception ignored) {
                     }
+                    prefs.edit().putLong(KEY_LAST_REFRESH, System.currentTimeMillis()).apply();
                 }
                 final List<Channel> fresh = result;
                 handler.post(new Runnable() {
@@ -324,44 +364,116 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void setChannels(List<Channel> list) {
-        String playingUrl = (current >= 0 && current < channels.size()) ? channels.get(current).url : null;
-        channels.clear();
-        channels.addAll(list);
-        current = playingUrl == null ? -1 : indexOfUrl(playingUrl);
+    private String currentUrl() {
+        return (current >= 0 && current < visible.size()) ? visible.get(current).url : null;
+    }
 
-        adapter.clear();
-        for (int i = 0; i < channels.size(); i++) {
-            adapter.add((i + 1) + ".  " + channels.get(i).name);
+    /** Замінює список каналів, не переривая поточне відтворення. */
+    private void setChannels(List<Channel> list) {
+        String playingUrl = currentUrl();
+        allChannels.clear();
+        allChannels.addAll(list);
+        applyFilter();
+        current = indexOfUrl(playingUrl);
+        refreshAdapter();
+    }
+
+    private void applyFilter() {
+        visible.clear();
+        for (Channel ch : allChannels) {
+            if (activeCategory == null || activeCategory.equals(ch.category)) {
+                visible.add(ch);
+            }
         }
-        adapter.add("⟳  Оновити список каналів");
-        adapter.add("✎  Свій плейлист (M3U-посилання)");
-        adapter.notifyDataSetChanged();
+        if (visible.isEmpty() && activeCategory != null) {
+            activeCategory = null;
+            visible.addAll(allChannels);
+        }
     }
 
     private int indexOfUrl(String url) {
         if (url == null) {
             return -1;
         }
-        for (int i = 0; i < channels.size(); i++) {
-            if (url.equals(channels.get(i).url)) {
+        for (int i = 0; i < visible.size(); i++) {
+            if (url.equals(visible.get(i).url)) {
                 return i;
             }
         }
         return -1;
     }
 
+    private int countCategory(String category) {
+        int n = 0;
+        for (Channel ch : allChannels) {
+            if (category.equals(ch.category)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private void refreshAdapter() {
+        adapter.clear();
+        if (categoriesMode) {
+            categoryRows.clear();
+            listTitle.setText("Категорії");
+            categoryRows.add(ROW_ALL);
+            adapter.add("Усі канали  (" + allChannels.size() + ")");
+            for (String cat : Categorizer.ORDER) {
+                int n = countCategory(cat);
+                if (n > 0) {
+                    categoryRows.add(cat);
+                    adapter.add(cat + "  (" + n + ")");
+                }
+            }
+            categoryRows.add(ROW_REFRESH);
+            adapter.add("⟳  Оновити список каналів");
+            categoryRows.add(ROW_CUSTOM);
+            adapter.add("✎  Свій плейлист (M3U-посилання)");
+        } else {
+            listTitle.setText((activeCategory == null ? "Усі канали" : activeCategory) + "   ◄ категорії");
+            for (int i = 0; i < visible.size(); i++) {
+                adapter.add((i + 1) + ".  " + visible.get(i).name);
+            }
+        }
+        adapter.notifyDataSetChanged();
+    }
+
     private void onRowClicked(int position) {
-        if (position < channels.size()) {
+        if (categoriesMode) {
+            if (position < 0 || position >= categoryRows.size()) {
+                return;
+            }
+            String key = categoryRows.get(position);
+            if (ROW_REFRESH.equals(key)) {
+                hideList();
+                refreshPlaylist(true);
+            } else if (ROW_CUSTOM.equals(key)) {
+                hideList();
+                showCustomPlaylistDialog();
+            } else {
+                setCategory(ROW_ALL.equals(key) ? null : key);
+            }
+        } else if (position >= 0 && position < visible.size()) {
             hideList();
             play(position);
-        } else if (position == channels.size()) {
-            refreshPlaylist(true);
-            hideList();
-        } else {
-            hideList();
-            showCustomPlaylistDialog();
         }
+    }
+
+    private void setCategory(String category) {
+        String playingUrl = currentUrl();
+        activeCategory = category;
+        if (category == null) {
+            prefs.edit().remove(KEY_CATEGORY).apply();
+        } else {
+            prefs.edit().putString(KEY_CATEGORY, category).apply();
+        }
+        applyFilter();
+        current = indexOfUrl(playingUrl);
+        categoriesMode = false;
+        refreshAdapter();
+        selectRow(current >= 0 ? current : 0);
     }
 
     private void showCustomPlaylistDialog() {
@@ -396,20 +508,40 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void showList() {
-        listView.setVisibility(View.VISIBLE);
-        final int selection = current >= 0 ? current : 0;
+    private void selectRow(final int position) {
         listView.requestFocus();
         listView.post(new Runnable() {
             @Override
             public void run() {
-                listView.setSelection(selection);
+                listView.setSelection(position);
             }
         });
     }
 
+    private boolean isListVisible() {
+        return panel.getVisibility() == View.VISIBLE;
+    }
+
+    private void showList() {
+        categoriesMode = false;
+        refreshAdapter();
+        panel.setVisibility(View.VISIBLE);
+        selectRow(current >= 0 ? current : 0);
+    }
+
+    private void showCategories() {
+        categoriesMode = true;
+        refreshAdapter();
+        int row = 0;
+        if (activeCategory != null) {
+            int idx = categoryRows.indexOf(activeCategory);
+            row = idx >= 0 ? idx : 0;
+        }
+        selectRow(row);
+    }
+
     private void hideList() {
-        listView.setVisibility(View.GONE);
+        panel.setVisibility(View.GONE);
     }
 
     @Override
@@ -419,12 +551,16 @@ public class MainActivity extends Activity {
         }
         int key = event.getKeyCode();
 
-        if (listView.getVisibility() == View.VISIBLE) {
+        if (isListVisible()) {
             if (key == KeyEvent.KEYCODE_BACK
                     || key == KeyEvent.KEYCODE_ESCAPE
                     || key == KeyEvent.KEYCODE_MENU
                     || key == KeyEvent.KEYCODE_DPAD_RIGHT) {
                 hideList();
+                return true;
+            }
+            if (key == KeyEvent.KEYCODE_DPAD_LEFT && !categoriesMode) {
+                showCategories();
                 return true;
             }
             return super.dispatchKeyEvent(event);
@@ -454,9 +590,12 @@ public class MainActivity extends Activity {
                 return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
-            case KeyEvent.KEYCODE_DPAD_LEFT:
             case KeyEvent.KEYCODE_MENU:
                 showList();
+                return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                showList();
+                showCategories();
                 return true;
             default:
                 return super.dispatchKeyEvent(event);
